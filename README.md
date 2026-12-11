@@ -13,7 +13,8 @@
 ## 주요 작업
 
 ### 문서 변환으로 토큰 사용 효율화
-- 규정 PDF를 그대로 넣지 않고 MarkItDown으로 Markdown 변환해 토큰 사용을 줄였습니다. 이 저장소의 앱이 읽는 `corpus/*.txt`는 `pdftotext` 추출본입니다.
+- 규정 PDF를 그대로 넣지 않고 MarkItDown으로 Markdown 변환해 토큰 사용을 줄였습니다.
+- 행동강령은 2단 편집이라 기본 변환에서 좌우 단의 문장이 섞였습니다. 단을 나눠 읽는 변환기를 MarkItDown에 추가해 원문 순서를 지켰습니다.
 - 매 요청에 똑같이 들어가는 규칙과 문서 전체에는 1시간 프롬프트 캐싱을 적용했습니다.
 
 ### PRD와 입출력 형식·예시로 프롬프트 설계
@@ -51,6 +52,13 @@ export ANTHROPIC_API_KEY=sk-ant-...
 
 모델과 추론 수준은 `CLAUDE_MODEL`(기본 `claude-opus-5-5`), `CLAUDE_EFFORT`(기본 `low`)로 바꿀 수 있습니다.
 
+규정 PDF가 바뀌면 다음 명령으로 다시 변환합니다.
+
+```bash
+pip install "markitdown[pdf]"
+python scripts/convert_docs.py
+```
+
 ## 구성
 
 | 파일 | 내용 |
@@ -58,6 +66,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 | `app.py` | Streamlit 화면 |
 | `rag.py` | 문서 분할, 조항 검색, 프롬프트, Claude API 호출 |
 | `demo.py` | 데모 모드 답변 |
-| `corpus/*.txt` | `데이터/*.pdf`에서 추출한 텍스트 |
+| `corpus/*.md` | `데이터/*.pdf`를 Markdown으로 변환한 규정 문서 |
+| `scripts/convert_docs.py` | 규정 PDF를 Markdown으로 변환 (MarkItDown) |
 | `site/index.html` | 브라우저에서 앱을 실행하는 웹 데모 (stlite) |
 | `.github/workflows/pages.yml` | 웹 데모 자동 배포 |

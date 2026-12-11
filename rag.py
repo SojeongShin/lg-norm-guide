@@ -48,57 +48,33 @@ class Chunk:
     tf: Counter = field(default_factory=Counter, repr=False)
 
 
-# ---------------------------------------------------------------- 전처리 ---
+# ---------------------------------------------------------------- 문서 적재 ---
 
-NAV_TOKENS = {"목차", "들어가기에 앞서", "프린트", "앞장", "다음장", "이해관계자를 위한 가치창조", "LG전자(주)"}
+def _read_sections(name: str) -> list[tuple[str, str, str]]:
+    """corpus/<name>.md를 Markdown 제목 기준으로 나눠 (## 제목, ### 제목, 본문) 목록으로 돌려준다."""
+    sections, h2, h3, buf = [], "", "", []
 
+    def flush():
+        if body := "\n".join(buf).strip():
+            sections.append((h2, h3, body))
+        buf.clear()
 
-def _clean_lines(text: str) -> list[str]:
-    out = []
-    for line in text.splitlines():
-        s = line.strip()
-        if not s:
-            out.append("")
-            continue
-        if s in NAV_TOKENS or s.isdigit() or s.startswith("APCPCWM_"):
-            continue
-        if set(s.split()) <= NAV_TOKENS:  # "목차 들어가기에 앞서 프린트 앞장 다음장"
-            continue
-        if " : " in s and len(s) < 40:  # 행동강령 페이지 꼬리말 "고객에 대한 정직과 성실 : 제품 안전"
-            continue
-        out.append(s)
-    return out
-
-
-def _join(lines: list[str]) -> str:
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    for line in (CORPUS_DIR / f"{name}.md").read_text(encoding="utf-8").splitlines():
+        if m := re.match(r"(#{1,3}) (.+)", line):
+            flush()
+            if len(m.group(1)) == 2:
+                h2, h3 = m.group(2), ""
+            elif len(m.group(1)) == 3:
+                h3 = m.group(2)
+        else:
+            buf.append(line)
+    flush()
+    return sections
 
 
 def _load_anticorruption() -> list[Chunk]:
-    lines = _clean_lines((CORPUS_DIR / "anticorruption.txt").read_text(encoding="utf-8"))
-    chunks: list[Chunk] = []
-    cur_title, cur_lines, in_addenda = None, [], False
-
-    def flush():
-        if cur_title:
-            chunks.append(Chunk(f"ac-{len(chunks)}", "anticorruption", cur_title, _join(cur_lines)))
-
-    for s in lines:
-        if s == "부칙":
-            flush()
-            cur_title, cur_lines, in_addenda = None, [], True
-            continue
-        if re.match(r"^제\s*\d+\s*장", s) or s in {"총", "칙"}:
-            continue
-        m = re.match(r"^제\s*(\d+)\s*조\s*\((.+?)\)", s)
-        if m:
-            flush()
-            prefix = "부칙 " if in_addenda else ""
-            cur_title = f"부패방지 규정 {prefix}제{m.group(1)}조({m.group(2)})"
-            cur_lines = []
-            continue
-        cur_lines.append(s)
-    flush()
+    chunks = [Chunk(f"ac-{i}", "anticorruption", f"부패방지 규정 {article}", body)
+              for i, (article, _, body) in enumerate(_read_sections("anticorruption"))]
 
     # 제4조 용어 정의 9개를 별도 청크로 분리
     art4 = next((c for c in chunks if c.citation.startswith("부패방지 규정 제4조")), None)
@@ -112,75 +88,25 @@ def _load_anticorruption() -> list[Chunk]:
 
 
 def _load_ethics() -> list[Chunk]:
-    lines = _clean_lines((CORPUS_DIR / "ethics.txt").read_text(encoding="utf-8"))
-    chunks: list[Chunk] = []
-    chapter, title, buf = None, "윤리규범 전문", []
-
-    def flush():
-        if title and _join(buf):
-            chunks.append(Chunk(f"et-{len(chunks)}", "ethics", title, _join(buf)))
-
-    for s in lines:
-        if s == "LG 윤리규범":
-            continue
-        m = re.match(r"^제(\d)장\s*(.+)$", s)
-        if m:
-            flush()
-            chapter = f"제{m.group(1)}장"
-            title, buf = f"윤리규범 {chapter} {m.group(2)}(총론)", []
-            continue
-        m = re.match(r"^(\d)\.\s*(.+)$", s)
-        if m and chapter and len(s) < 25:
-            flush()
-            title, buf = f"윤리규범 {chapter} {m.group(1)}.{m.group(2)}", []
-            continue
-        buf.append(s)
-    flush()
+    chunks = []
+    for i, (chapter, item, body) in enumerate(_read_sections("ethics")):
+        if not chapter:
+            title = "윤리규범 전문"
+        elif not item:
+            title = f"윤리규범 {chapter}(총론)"
+        else:
+            num, name = item.split(". ", 1)
+            title = f"윤리규범 {chapter.split()[0]} {num}.{name}"
+        chunks.append(Chunk(f"et-{i}", "ethics", title, body))
     return chunks
 
 
-# 행동강령 항목별 인쇄 페이지 시작/끝 (PDF 쪽 = 인쇄 쪽 + 2)
-CONDUCT_ITEMS = [
-    ("들어가기에 앞서", 8, 9),
-    ("신뢰할 수 있는 마케팅", 12, 14), ("제품 안전", 15, 17), ("제품규격", 18, 20),
-    ("고객의 개인정보 보호", 21, 23),
-    ("공평한 인사관리", 26, 28), ("상호 존중의 조직문화", 29, 31), ("건강하고 안전한 근무환경", 32, 35),
-    ("경쟁 정보의 수집", 38, 40), ("제3자 정보의 올바른 사용", 41, 42), ("공정거래", 43, 44),
-    ("경쟁사와의 관계", 45, 47), ("협력업체와의 관계", 48, 50), ("올바른 커뮤니케이션", 51, 53),
-    ("타인 지적재산권의 존중", 54, 55), ("뇌물수수 금지", 56, 59),
-    ("환경보호", 62, 64), ("국제거래질서의 존중", 65, 67),
-    ("정보보안과 기밀 유지", 70, 72), ("회사 지적재산의 보호", 73, 75),
-    ("정보통신수단 이용시 유의사항", 76, 78), ("기록 관리 및 보존", 79, 81),
-    ("내부자 정보", 82, 84), ("공시", 85, 87),
-]
 CONDUCT_SUBHEADS = ["사례", "우리의 원칙", "기본지식", "정도의 실천", "유의사항", "바람직한 대처방식"]
 
 
 def _load_conduct() -> list[Chunk]:
-    pages = (CORPUS_DIR / "conduct.txt").read_text(encoding="utf-8").split("\f")
-    chunks: list[Chunk] = []
-    for item, start, end in CONDUCT_ITEMS:
-        lines = _clean_lines("\n".join(pages[start + 1: end + 2]))
-        sub, buf, seen = "개요", [], {}
-
-        def flush():
-            body = _join(buf)
-            if not body:
-                return
-            if sub in seen:  # 같은 항목에 같은 소제목이 두 번 나오면(예: '뇌물수수 금지' 정도의 실천) 하나로 합침
-                seen[sub].text += "\n\n" + body
-                return
-            seen[sub] = Chunk(f"cd-{len(chunks)}", "conduct", f"행동강령 '{item}' > {sub}", body)
-            chunks.append(seen[sub])
-
-        for s in lines:
-            if s in CONDUCT_SUBHEADS:
-                flush()
-                sub, buf = s, []
-                continue
-            buf.append(s)
-        flush()
-    return chunks
+    return [Chunk(f"cd-{i}", "conduct", f"행동강령 '{item}' > {sub or '개요'}", body)
+            for i, (item, sub, body) in enumerate(_read_sections("conduct"))]
 
 
 TAX_SECTIONS = [
@@ -208,25 +134,12 @@ TAX_SECTIONS = [
 
 
 def _load_tax() -> list[Chunk]:
-    lines = [l for l in (CORPUS_DIR / "tax.txt").read_text(encoding="utf-8").replace("\f", "\n").splitlines()]
-    chunks: list[Chunk] = []
-    idx, buf = None, []
-
-    def flush():
-        if idx is not None:
-            _, cite, summ = TAX_SECTIONS[idx]
-            chunks.append(Chunk(f"tx-{idx}", "tax", cite, _join(buf), summary_ko=summ))
-
-    for line in lines:
-        s = line.strip()
-        hit = next((i for i, (pat, _, _) in enumerate(TAX_SECTIONS) if re.match(pat, s)), None)
-        if hit is not None:
-            flush()
-            idx, buf = hit, ([] if hit else [s])
-            continue
-        if s:
-            buf.append(s)
-    flush()
+    chunks = []
+    for h2, h3, body in _read_sections("tax"):
+        idx = next(i for i, (pat, _, _) in enumerate(TAX_SECTIONS)
+                   if re.match(pat, h3 or h2 or "LG ELECTRONICS TAX POLICY"))
+        _, cite, summ = TAX_SECTIONS[idx]
+        chunks.append(Chunk(f"tx-{idx}", "tax", cite, body, summary_ko=summ))
     return chunks
 
 
