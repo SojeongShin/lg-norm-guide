@@ -6,7 +6,8 @@
 
 | | |
 |---|---|
-| 프로젝트 | LG전자 AX School 팀 프로젝트 (2026.10) |
+| 프로젝트 | LG전자 AX School 팀 프로젝트 (2026.10 – 2026.12) |
+| 결과 | 정답 조항 검색률(상위 3개) 33% → 51%, 규정에 없는 질문 10개 중 9개를 없다고 안내 |
 | 역할 | 팀 리더, LLM 프롬프트 설계, GitHub Actions 배포 |
 | 기술 | Python, Streamlit, Claude API, MarkItDown, GitHub Actions |
 
