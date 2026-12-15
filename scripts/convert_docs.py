@@ -8,6 +8,7 @@ rag.py는 이 제목을 기준으로 문서를 조항 단위로 나눈다.
 
 행동강령은 2단 편집이라 MarkItDown 기본 변환기를 쓰면 본문을 표로 잘못 인식해 좌우 단의
 문장이 섞인다. 그래서 단을 나눠 읽는 전용 변환기(ConductPdfConverter)를 MarkItDown에 등록해 쓴다.
+줄 끝에서 낱말이 잘리는 행동강령과 윤리규범은 PDF에 남은 공백을 보고 낱말을 다시 잇는다.
 """
 
 from __future__ import annotations
@@ -45,13 +46,68 @@ BODY_TOP, BODY_BOTTOM = 45, 795  # 위쪽 메뉴와 아래쪽 꼬리말을 뺀 �
 COLUMN_GAP = 190  # 글머리표 사이가 이보다 벌어져 있으면 2단
 
 
+def _starts_block(s: str) -> bool:
+    """글머리표, 번호, 대괄호 제목처럼 앞줄에 이어 붙이면 안 되는 줄인지 본다."""
+    return re.match(r"[*•\uf0b7\uf06c\uf09f\[]|[-–]|\d+[.)]\s|제\s*\d+\s*[장조]", s.strip()) is not None
+
+
+def _region_text(region) -> str:
+    """영역의 글을 읽으면서 PDF 줄바꿈으로 잘린 문장을 잇는다.
+
+    PDF에는 낱말 사이에서 줄이 바뀔 때만 줄 끝에 공백이 남아 있다. 공백이 있으면 띄어서, 없으면
+    붙여서 잇는다. 줄이 오른쪽 끝까지 차지 않으면 문단이 끝난 것으로 보고 잇지 않는다.
+    """
+    rows: list[list[dict]] = []
+    upright = [c for c in region.chars if c["upright"]]  # 세로로 찍힌 문서 번호는 뺀다
+    for c in sorted(upright, key=lambda c: (c["top"] + c["bottom"]) / 2):
+        mid = (c["top"] + c["bottom"]) / 2
+        if rows and abs(mid - (rows[-1][0]["top"] + rows[-1][0]["bottom"]) / 2) < 4:
+            rows[-1].append(c)
+        else:
+            rows.append([c])
+    lines = []
+    for row in rows:
+        row.sort(key=lambda c: c["x0"])
+        text = "".join(c["text"] for c in row)
+        solid = [c for c in row if c["text"].strip()]
+        if solid:
+            lines.append((text, solid[-1]["x1"], solid[-1]["fontname"], solid[-1]["size"]))
+    right = max((x for _, x, _, _ in lines), default=0)
+    left = min((c["x0"] for c in upright if c["text"].strip()), default=0)
+
+    out = ""
+    for i, (text, x1, font, size) in enumerate(lines):
+        out += text.strip()
+        if i + 1 == len(lines):
+            break
+        following, _, next_font, next_size = lines[i + 1]
+        spaced, full = text.endswith(" "), x1 > right - size
+        short = x1 < left + (right - left) * 0.6  # 소제목처럼 짧은 줄
+        if re.match(r"(의|에|를|을|은|는|와|과|에는)\s", following):  # 조사는 앞말에 붙인다
+            out = out + following.split()[0]
+            following = following.split(maxsplit=1)[1] if " " in following.strip() else ""
+            lines[i + 1] = (following, *lines[i + 1][1:])
+            out += " "
+            continue
+        sentence_end = re.search(r"[.?!:;”]\s*$", text) is not None
+        if _starts_block(following) or font != next_font or abs(size - next_size) > 0.5:
+            out += "\n"
+        elif spaced and not short and not (sentence_end and not full):
+            out += " "
+        elif not spaced and full and not sentence_end:
+            pass
+        else:
+            out += "\n"
+    return out
+
+
 def _band_text(page, top: float, bottom: float) -> str:
     """세로 구간 하나의 글을 읽는다. 2단이면 왼쪽 단을 다 읽고 오른쪽 단을 읽는다."""
     band = page.within_bbox((0, top, page.width, bottom))
     words = band.extract_words()
     bullets = [w["x0"] for w in words if w["text"].startswith("•")]
     if not bullets or max(bullets) - min(bullets) < COLUMN_GAP:
-        return band.extract_text()
+        return _region_text(band)
     split = min(x for x in bullets if x - min(bullets) >= COLUMN_GAP) - 4
     crossing = [w for w in words if w["x0"] < split - 1 and w["x1"] > split + 1]
     if crossing:  # 단 위에 가로로 놓인 제목
@@ -60,9 +116,10 @@ def _band_text(page, top: float, bottom: float) -> str:
             raise ValueError(f"{page.page_number}쪽: 단 경계를 넘는 글 {[w['text'] for w in crossing]}")
         return (page.within_bbox((0, top, page.width, title_bottom)).extract_text() + "\n"
                 + _band_text(page, title_bottom, bottom))
-    left = page.within_bbox((0, top, split, bottom)).extract_text()
-    right = page.within_bbox((split, top, page.width, bottom)).extract_text()
-    return left + "\n" + right
+    left = _region_text(page.within_bbox((0, top, split, bottom)))
+    right = _region_text(page.within_bbox((split, top, page.width, bottom)))
+    runs_on = not re.search(r"[.?!:;”]$", left.strip()) and not _starts_block(right)
+    return left + (" " if runs_on else "\n") + right  # 왼쪽 단에서 끝나지 않은 문장은 오른쪽 단으로 잇는다
 
 
 def _page_sections(page) -> list[tuple[str | None, str]]:
@@ -77,8 +134,20 @@ def _page_sections(page) -> list[tuple[str | None, str]]:
     return sections
 
 
+class EthicsPdfConverter(DocumentConverter):
+    """윤리규범 PDF 전용 MarkItDown 변환기. 줄 끝에서 잘린 낱말을 잇는다."""
+
+    def accepts(self, file_stream, stream_info, **kwargs) -> bool:
+        return unicodedata.normalize("NFC", stream_info.filename or "") == "윤리규범.pdf"
+
+    def convert(self, file_stream, stream_info, **kwargs) -> DocumentConverterResult:
+        with pdfplumber.open(file_stream) as pdf:
+            text = "\n".join(_region_text(page) for page in pdf.pages)
+        return DocumentConverterResult(markdown=text)
+
+
 class ConductPdfConverter(DocumentConverter):
-    """행동강령 PDF 전용 MarkItDown 변환기."""
+    """행동강령 PDF 전용 MarkItDown 변환기. 2단 본문을 단별로 읽는다."""
 
     def accepts(self, file_stream, stream_info, **kwargs) -> bool:
         name = unicodedata.normalize("NFC", stream_info.filename or "")
@@ -128,6 +197,16 @@ def _tidy(text: str) -> str:
     return "\n".join(_bullet(s) for s in _lines(text))
 
 
+def _append(out: list[str], s: str) -> None:
+    """본문 줄을 더한다. 앞줄의 문장이 끝나지 않았으면 이어 붙인다(낱말 단위로 줄이 바뀌는 문서용)."""
+    prev = out[-1] if out else ""
+    heading = prev.lstrip().startswith("#") or prev.endswith("]") or re.match(r"\d\. .{1,18}$", prev)
+    if prev and not heading and not _starts_block(s) and not re.search(r"[.:]$", prev):
+        out[-1] = prev + " " + s
+    else:
+        out.append(_bullet(s))
+
+
 # ------------------------------------------------------------ 문서별 제목 ---
 
 def _anticorruption(text: str) -> str:
@@ -144,7 +223,7 @@ def _anticorruption(text: str) -> str:
             started = True
             out.append(f"\n## {prefix}제{m.group(1)}조({m.group(2)})\n")
         elif started:
-            out.append(_bullet(s))
+            _append(out, s)
     return "\n".join(out)
 
 
@@ -175,7 +254,7 @@ def _tax(text: str) -> str:
         elif re.match(r"\d\) [A-Z]", s):
             out.append(f"\n### {s}\n")
         else:
-            out.append(_bullet(s))
+            _append(out, s)
     return "\n".join(out)
 
 
@@ -189,7 +268,8 @@ DOCS = {
 
 def main() -> None:
     converter = MarkItDown()
-    converter.register_converter(ConductPdfConverter(), priority=-1.0)  # 기본 PDF 변환기보다 먼저
+    for custom in (ConductPdfConverter(), EthicsPdfConverter()):
+        converter.register_converter(custom, priority=-1.0)  # 기본 PDF 변환기보다 먼저
     pdfs = {unicodedata.normalize("NFC", p.name): p for p in PDF_DIR.glob("*.pdf")}
     for name, (key, add_headings) in DOCS.items():
         markdown = add_headings(converter.convert(str(pdfs[name])).markdown)

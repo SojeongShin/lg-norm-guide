@@ -20,7 +20,8 @@
       // 브라우저(Pyodide)에서 실행되는 데모 모드 전용 배포본 - API 키를 사용하지 않는다.
       // GitHub Pages는 파일을 최대 10분 캐시하므로, 앱 파일은 항상 캐시 없이(no-store) 새로 받는다.
       const TEXT = ["app.py", "rag.py", "demo.py",
-                    "corpus/anticorruption.md", "corpus/ethics.md", "corpus/conduct.md", "corpus/tax.md"];
+                    "corpus/anticorruption.md", "corpus/ethics.md", "corpus/conduct.md", "corpus/tax.md",
+                    "corpus/questions.json", "corpus/out_of_scope.json"];
       const BINARY = ["assets/lens-symbol.png", "assets/favicon.png"];
       const get = (path) => fetch(`./${path}?t=${Date.now()}`, { cache: "no-store" }).then((r) => {
         if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -36,7 +37,14 @@
           requirements: [],
           entrypoint: "app.py",
           files,
-          streamlitConfig: { "client.toolbarMode": "viewer" },
+          streamlitConfig: {  // .streamlit/config.toml과 같은 값
+            "client.toolbarMode": "viewer",
+            "theme.base": "light",
+            "theme.primaryColor": "#A50034",
+            "theme.backgroundColor": "#FFFFFF",
+            "theme.secondaryBackgroundColor": "#EDF3F8",
+            "theme.textColor": "#2B1C21",
+          },
         },
         document.getElementById("root"),
       );

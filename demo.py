@@ -190,12 +190,15 @@ def answer(corpus: rag.Corpus, question: str, samples: list[str], categories: li
         canned = _filtered(FOLLOWUPS[sample_idx][1], categories)
         if canned:
             return canned
-    result = _from_retrieval(question, categories, retrieved)
+    # 후속 질문은 짧아서 그 자체로는 판단하기 어려우므로 첫 질문에서만 확인한다
+    outside = not followup and corpus.out_of_scope(question)
+    result = _from_retrieval(question, categories, [] if outside else retrieved)
+    if outside:  # 판단이 틀릴 수 있으므로 가장 비슷한 조항은 접어서 함께 보여준다
+        result["similar"] = _from_retrieval(question, categories, retrieved)["cards"]
     if followup:
         result["situation_summary"] = f"후속 질문 · {question}"
-        result["demo_notice"] = ("데모 모드에서는 미리 준비된 후속 질문에만 상황에 맞춘 답변을 드립니다. "
-                                 "아래는 첫 상황과 이번 질문을 함께 검색한 관련 조항 원문입니다. "
-                                 "실제 서비스(API 연결)에서는 앞선 대화를 이어받아 구체적인 대처를 안내합니다.")
+        result["demo_notice"] = ("데모에서는 준비된 후속 질문에만 상황에 맞춘 답변을 드립니다. "
+                                 "아래는 첫 상황과 이번 질문을 함께 검색한 규정 원문입니다.")
     return result
 
 
@@ -226,28 +229,27 @@ def _filtered(canned: dict, categories: list[str]) -> dict | None:
 
 
 def _from_retrieval(question, categories, retrieved) -> dict:
+    # 점수가 낮거나 가장 잘 맞는 조항보다 크게 떨어지는 조항은 관련이 없다고 보고 뺀다
+    best = max((s for _, s in retrieved), default=0)
     cards = []
-    for cat in categories:
-        hits = [c for c, s in retrieved if c.category == cat and s > 0.4]
-        if not hits:
-            cards.append({"category": cat, "relevance": "none", "clause_title": "검색된 관련 조항 없음",
-                          "summary": "이 문서에서 키워드가 일치하는 조항을 찾지 못했습니다.", "action": "", "sources": []})
+    for c, s in sorted(retrieved, key=lambda x: -x[1]):
+        if s <= 0.4 or s < best * 0.3:
             continue
-        top = hits[0]
-        excerpt = top.text.replace("\n", " ")
-        cards.append({"category": cat, "relevance": "indirect", "clause_title": top.citation,
+        card = next((x for x in cards if x["category"] == c.category), None)
+        if card:
+            card["sources"].append(c.citation)
+            continue
+        excerpt = c.text.replace("\n", " ")
+        cards.append({"category": c.category, "relevance": "indirect", "clause_title": c.citation,
                       "summary": excerpt[:220] + ("…" if len(excerpt) > 220 else ""),
-                      "action": "데모 모드에서는 AI 해석 없이 검색된 조항 원문만 보여줍니다. 아래 출처를 펼쳐 원문을 확인하세요.",
-                      "sources": [c.citation for c in hits]})
-    has = any(c["relevance"] != "none" for c in cards)
+                      "action": "", "sources": [c.citation]})
     return {
+        "search_only": True,
         "situation_summary": question if len(question) < 80 else question[:80] + "…",
-        "has_basis": has,
-        "no_basis_message": "" if has else "검색된 근거 조항이 없습니다. 담당 부서에 문의하시기를 권장합니다.",
+        "has_basis": bool(cards),
+        "no_basis_message": "" if cards else "이 상황과 맞는 조항을 찾지 못했습니다. 규정이 없다는 뜻은 아닐 수 있으니 담당 부서에 문의해 주세요.",
         "cards": cards,
-        "checklist": ["검색된 조항 원문을 확인하세요",
-                      "판단하기 어려우면 조직책임자와 먼저 상의하세요",
-                      "부패방지 규정 해석이 필요하면 준법사무국에 문의하세요"],
+        "checklist": ["아래 규정 원문을 확인하세요", "판단하기 어려우면 조직책임자와 먼저 상의하세요"] if cards else [],
     }
 
 

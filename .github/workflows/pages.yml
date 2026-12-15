@@ -28,7 +28,7 @@ jobs:
           mkdir -p _site/corpus
           cp site/index.html _site/
           cp app.py rag.py demo.py _site/
-          cp corpus/*.md _site/corpus/
+          cp corpus/*.md corpus/*.json _site/corpus/
           mkdir -p _site/assets && cp assets/*.png _site/assets/
 
       - uses: actions/configure-pages@v6

@@ -34,6 +34,9 @@ CATEGORIES = {
 }
 DEFAULT_ORDER = ["anticorruption", "ethics", "conduct", "tax"]
 PRIORITY_WEIGHT = [1.3, 1.15, 1.05, 1.0]
+# 규정에 없는 질문인지 가르는 기준. 규정이 있는 질문을 "없다"고 잘못 안내하는 비율이 5% 이하가 되도록
+# 예상 질문으로 정했다(주제 하나씩 빼고 시험). 값을 올리면 "없다"는 안내가 줄어든다.
+OUT_OF_SCOPE_MARGIN = -0.04
 
 DISCLAIMER = "본 답변은 규범 문서 기반 참고 자료이며 최종 판단은 담당 부서(준법사무국 등) 확인이 필요합니다."
 
@@ -45,6 +48,7 @@ class Chunk:
     citation: str  # PRD 표기 형식의 출처
     text: str
     summary_ko: str = ""  # 세무 정책(영문) 한글 요약
+    questions: list[str] = field(default_factory=list, repr=False)  # 예상 질문 (검색에만 사용)
     tf: Counter = field(default_factory=Counter, repr=False)
 
 
@@ -186,17 +190,49 @@ def _bigrams(text: str) -> Counter:
 
 
 class Corpus:
-    def __init__(self):
+    def __init__(self, use_questions: bool = True):
+        """use_questions=False면 예상 질문 없이 조항 원문만으로 검색한다 (평가 비교용)."""
         self.chunks: list[Chunk] = (_load_anticorruption() + _load_ethics() + _load_conduct() + _load_tax())
+        # 직원이 쓰는 말과 규정의 말이 달라 검색이 빗나가므로, 조항마다 예상 질문을 붙여 함께 검색한다.
+        # 예상 질문은 AI가 쓴 것이라 화면이나 시스템 프롬프트에는 넣지 않는다.
+        questions = json.loads((CORPUS_DIR / "questions.json").read_text(encoding="utf-8"))
         for c in self.chunks:
+            c.questions = questions.get(c.citation, [])
             # 출처(제목)는 가중치를 높이기 위해 3번 반영
-            c.tf = _bigrams((c.citation + " ") * 3 + c.text + " " + c.summary_ko)
+            c.tf = _bigrams(" ".join([c.citation] * 3 + [c.text, c.summary_ko]
+                                     + (c.questions if use_questions else [])))
         n = len(self.chunks)
         df = Counter(g for c in self.chunks for g in c.tf)
         self.idf = {g: math.log((n + 1) / (d + 1)) + 1 for g, d in df.items()}
         self.norms = {c.id: math.sqrt(sum((tf * self.idf[g]) ** 2 for g, tf in c.tf.items())) or 1.0
                       for c in self.chunks}
         self._norm_cite = {_norm(c.citation): c for c in self.chunks}
+
+        # 규정에 없는 질문을 가려내기 위한 비교 대상: (질문 벡터, 규정에 있는 질문인지)
+        outside = json.loads((CORPUS_DIR / "out_of_scope.json").read_text(encoding="utf-8"))
+        labeled = ([(_bigrams(q), True) for c in self.chunks for q in c.questions]
+                   + [(_bigrams(q), False) for qs in outside.values() for q in qs])
+        self._q_df = Counter(g for v, _ in labeled for g in v)
+        self._q_n = len(labeled)
+        self._labeled = [(self._unit(v), inside) for v, inside in labeled]
+
+    def _unit(self, grams: Counter) -> dict[str, float]:
+        w = {g: (1 + math.log(t)) * (math.log((self._q_n + 1) / (self._q_df.get(g, 0) + 1)) + 1)
+             for g, t in grams.items()}
+        norm = math.sqrt(sum(x * x for x in w.values())) or 1.0
+        return {g: x / norm for g, x in w.items()}
+
+    def out_of_scope(self, query: str) -> bool:
+        """휴가·급여처럼 규정에 없는 질문인지 판단한다.
+
+        규정 예상 질문과 규정에 없는 질문 예시 가운데 어느 쪽과 더 비슷한지를, 각각 가장 비슷한 2개의 평균으로 비교한다.
+        """
+        q = self._unit(_bigrams(query))
+        sims = {True: [], False: []}
+        for v, inside in self._labeled:
+            sims[inside].append(sum(x * v.get(g, 0) for g, x in q.items()))
+        near = {k: sum(sorted(s, reverse=True)[:2]) / 2 for k, s in sims.items()}
+        return near[False] > near[True] + OUT_OF_SCOPE_MARGIN
 
     def by_category(self, cat: str) -> list[Chunk]:
         return [c for c in self.chunks if c.category == cat]
