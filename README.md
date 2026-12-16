@@ -7,9 +7,9 @@
 | | |
 |---|---|
 | 프로젝트 | LG전자 AX School 팀 프로젝트 (2026.10 – 2026.12) |
-| 결과 | 정답 조항 검색률(상위 3개) 33% → 51%, 규정에 없는 질문 10개 중 9개를 없다고 안내 |
+| 결과 | 정답 조항 검색률(상위 3개) 33% → 51%(예상 질문 추가) → 74%(KURE-v1, 로컬 앱) |
 | 역할 | 팀 리더, LLM 프롬프트 설계, GitHub Actions 배포 |
-| 기술 | Python, Streamlit, Claude API, MarkItDown, GitHub Actions |
+| 기술 | Python, Streamlit, Claude API, KURE-v1, MarkItDown, GitHub Actions |
 
 ## 사용 방법
 
@@ -81,14 +81,23 @@
 - 답변은 JSON 스키마로 받습니다. 인용한 출처는 실제 조항과 대조합니다.
 
 ### 질문과 관련된 조항 검색
-- 문서를 조항 단위로 나누고, 문자 bigram TF-IDF와 문서 우선순위 가중치로 문서별 상위 3개 조항을 찾습니다.
+- 문서를 조항 단위로 나누고, 문서별로 질문과 가장 가까운 조항 3개를 찾습니다.
+- 최종 검색 모델은 한국어 임베딩 모델 KURE-v1이며 로컬 앱에 적용했습니다. 웹 데모는 브라우저에서 약 2GB인 모델을 내려받기 어려워 문자 bigram TF-IDF를 씁니다.
 - 직원이 쓰는 말과 규정의 말이 달라 검색이 빗나가는 문제가 있어, 조항마다 예상 질문(총 903개)을 붙여 함께 검색합니다. 예상 질문은 Claude가 작성했고 검색에만 쓰며, 화면이나 프롬프트에는 넣지 않습니다.
 - 데모 모드에서는 휴가·급여처럼 규정에 없는 질문 예시 123개와도 비교해, 그쪽에 더 가까우면 조항을 억지로 보여주지 않고 "찾지 못했다"고 안내합니다. 판단이 틀릴 수 있어 가장 비슷한 조항은 접어서 함께 보여줍니다.
 - 찾은 조항을 우선 참고 근거로 Claude에 함께 전달합니다.
 
 ### 검색 정확도 평가
-- Gemini·ChatGPT가 쓴 질문 49개로 쟀습니다. 예상 질문을 붙여 정답 조항을 상위 3개 안에 찾는 질문이 13개에서 20개로 늘었고(39개 중), 규정에 없는 질문 10개 중 9개를 "찾지 못했다"고 안내하게 됐습니다.
-- 무료 임베딩 모델 7종도 비교했습니다. 가장 작은 모델(KoEn-E5-Tiny, 파라미터 3,800만 개)이 49개 중 33개, 가장 좋은 모델(KURE-v1)이 35개를 맞혔습니다. 자세한 내용은 [eval/README.md](eval/README.md)에 있습니다.
+- 평가 질문은 생성형 AI 3종(Claude·Gemini·ChatGPT)으로 만들었습니다. Claude 질문은 검색 방법을 정할 때 쓰고, 최종 채점은 예상 질문을 쓴 Claude를 빼고 Gemini·ChatGPT 질문 49개로 했습니다.
+- 질문마다 API 비용이 들지 않는 무료 임베딩 모델 7종을 정확도와 응답 시간으로 비교해, 정답 조항을 가장 많이 찾은 KURE-v1을 골랐습니다.
+
+| 검색 | 정답 조항을 상위 3개 안에 찾음 (39개 중) | 규정에 없는 질문을 없다고 안내 (10개 중) | 사용 |
+|---|---|---|---|
+| 글자 검색 | 13 | 0 | 이전 버전 |
+| 글자 검색 + 예상 질문 | 20 | 9 | 웹 데모 |
+| **KURE-v1 + 예상 질문** | **29** | **10** | **로컬 앱** |
+
+- 답이 있는데 "찾지 못했다"고 잘못 안내한 질문이 KURE-v1에서도 39개 중 6개 있습니다. 평가 방법과 한계는 [eval/README.md](eval/README.md)에 있습니다.
 
 ### 사용자 관점의 화면 설계
 - 직원에게 먼저 필요한 것은 조항보다 행동이므로, "지금 할 일"을 답변 맨 위에 두고 근거와 원문은 아래에서 펼쳐 보게 했습니다.
@@ -106,6 +115,14 @@ source .venv/bin/activate
 pip install -r requirements.txt
 streamlit run app.py
 ```
+
+이대로 실행하면 글자 검색을 씁니다. KURE-v1 검색을 쓰려면 실행 전에 아래를 추가로 설치합니다. 첫 실행 때 모델(약 2GB)을 내려받습니다.
+
+```bash
+pip install -r requirements-kure.txt
+```
+
+화면 맨 아래 "설정과 작동 방식"에서 지금 쓰는 검색을 확인할 수 있습니다.
 
 처음에는 데모 모드로 실행됩니다. 실제 Claude 답변을 받으려면 API 키를 환경변수로 설정해 실행한 뒤, 화면 맨 아래 "설정과 작동 방식"에서 **"데모 모드"를 끕니다.** 이때는 API 요금이 발생합니다. 키는 코드에 넣지 않습니다.
 
@@ -126,6 +143,7 @@ streamlit run app.py
 ```bash
 pip install "markitdown[pdf]"
 python scripts/convert_docs.py
+python search_kure.py   # KURE-v1 벡터 다시 만들기
 ```
 
 ## 구성
@@ -134,10 +152,12 @@ python scripts/convert_docs.py
 |---|---|
 | `app.py` | Streamlit 화면 |
 | `rag.py` | 문서 분할, 조항 검색, 프롬프트, Claude API 호출 |
+| `search_kure.py` | KURE-v1 조항 검색 (로컬 앱) |
 | `demo.py` | 데모 모드 답변 |
 | `corpus/*.md` | `데이터/*.pdf`를 Markdown으로 변환한 규정 문서 |
 | `corpus/questions.json` | 조항별 예상 질문 (검색용) |
 | `corpus/out_of_scope.json` | 규정에 없는 질문 예시 (판단용) |
+| `corpus/kure.npz` | 조항과 예상 질문의 KURE-v1 벡터 |
 | `eval/` | 검색 평가용 질문, 채점 스크립트, 결과 |
 | `scripts/convert_docs.py` | 규정 PDF를 Markdown으로 변환 (MarkItDown) |
 | `docs/*.png` | README 화면 캡처 |

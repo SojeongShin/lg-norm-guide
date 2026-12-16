@@ -126,7 +126,11 @@ st.markdown("""
 
 @st.cache_resource
 def load_bot():
-    return rag.GuideBot(rag.Corpus())
+    try:  # requirements-kure.txt를 설치한 로컬 앱은 KURE-v1로, 웹 데모는 글자 검색으로 조항을 찾는다
+        from search_kure import KureCorpus
+    except ImportError:
+        return rag.GuideBot(rag.Corpus())
+    return rag.GuideBot(KureCorpus())
 
 
 bot = load_bot()
@@ -392,7 +396,7 @@ def render_settings():
         if not has_key:
             st.caption("ANTHROPIC_API_KEY가 없어 데모 모드로만 동작합니다.")
         counts = ", ".join(f"{name} {len(corpus.by_category(cat))}개" for cat, name in rag.CATEGORIES.items())
-        st.caption(f"규정 4종을 조항 단위로 나눠 검색합니다: {counts}")
+        st.caption(f"규정 4종을 조항 단위로 나눠 검색합니다({corpus.search_name}): {counts}")
         st.caption(f"모델 {rag.MODEL}, effort {rag.EFFORT}. 규정 전체를 시스템 프롬프트에 넣고 프롬프트 캐싱을 적용합니다.")
         if ss.turns:
             st.caption(ss.turns[-1]["meta"])

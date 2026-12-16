@@ -190,6 +190,8 @@ def _bigrams(text: str) -> Counter:
 
 
 class Corpus:
+    search_name = "글자 검색"  # 설정 화면에 표시
+
     def __init__(self, use_questions: bool = True):
         """use_questions=False면 예상 질문 없이 조항 원문만으로 검색한다 (평가 비교용)."""
         self.chunks: list[Chunk] = (_load_anticorruption() + _load_ethics() + _load_conduct() + _load_tax())
